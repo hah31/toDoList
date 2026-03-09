@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="data:,">
+  <title>To-Do</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+                   'Helvetica Neue', Arial, sans-serif;
+      background: #f9f9f9;
+      color: #1a1a1a;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* ── Shared panel styles ── */
+    .auth-panel {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      gap: 10px;
+    }
+
+    .auth-panel h1 {
+      font-size: 0.8rem;
+      font-weight: 500;
+      color: #999;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      margin-bottom: 4px;
+    }
+
+    .auth-panel input[type="password"],
+    .auth-panel input[type="text"] {
+      padding: 9px 12px;
+      border: 1px solid #d8d8d8;
+      border-radius: 6px;
+      font-size: 0.9375rem;
+      font-family: inherit;
+      outline: none;
+      width: 220px;
+      background: #fff;
+      color: #1a1a1a;
+      transition: border-color 0.15s;
+    }
+
+    .auth-panel input:focus {
+      border-color: #aaa;
+    }
+
+    .auth-panel button[type="submit"] {
+      padding: 9px 0;
+      background: #1a1a1a;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      font-size: 0.875rem;
+      font-family: inherit;
+      cursor: pointer;
+      width: 220px;
+      transition: background 0.15s;
+    }
+
+    .auth-panel button[type="submit"]:hover {
+      background: #333;
+    }
+
+    .auth-panel button[type="submit"]:disabled {
+      background: #ccc;
+      cursor: default;
+    }
+
+    .error-msg {
+      font-size: 0.78rem;
+      color: #c0392b;
+      min-height: 1em;
+    }
+
+    .muted-link {
+      font-size: 0.75rem;
+      color: #bbb;
+      background: none;
+      border: none;
+      cursor: pointer;
+      font-family: inherit;
+      text-decoration: underline;
+      padding: 0;
+    }
+
+    .muted-link:hover { color: #888; }
+
+    /* ── Editor ── */
+    #editor-panel {
+      display: none;
+      flex-direction: column;
+      height: 100vh;
+    }
+
+    #topbar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 16px;
+      padding: 0 16px;
+      height: 44px;
+      background: #fff;
+      border-bottom: 1px solid #ebebeb;
+      flex-shrink: 0;
+    }
+
+    #save-status {
+      font-size: 0.75rem;
+      color: #bbb;
+    }
+
+    #logout-btn {
+      font-size: 0.75rem;
+      color: #aaa;
+      background: none;
+      border: none;
+      cursor: pointer;
+      font-family: inherit;
+      padding: 0;
+    }
+
+    #logout-btn:hover { color: #555; }
+
+    #editor {
+      flex: 1;
+      width: 100%;
+      border: none;
+      outline: none;
+      resize: none;
+      padding: 28px 32px;
+      font-size: 0.9375rem;
+      font-family: inherit;
+      line-height: 1.75;
+      background: #fff;
+      color: #1a1a1a;
+    }
+
+    #editor::placeholder { color: #ccc; }
+  </style>
+</head>
+<body>
+
+  <!-- Setup: first visit, no password set -->
+  <div id="setup-panel" class="auth-panel" style="display:none">
+    <h1>To-Do</h1>
+    <input type="password" id="setup-pw" placeholder="Choose a password" autocomplete="new-password">
+    <p class="error-msg" id="setup-error"></p>
+    <button type="submit" id="setup-btn">Set password</button>
+  </div>
+
+  <!-- Login: returning visit -->
+  <div id="login-panel" class="auth-panel" style="display:none">
+    <h1>To-Do</h1>
+    <input type="password" id="login-pw" placeholder="Password" autocomplete="current-password">
+    <p class="error-msg" id="login-error"></p>
+    <button type="submit" id="login-btn">Enter</button>
+    <button class="muted-link" id="reset-btn">Forgot password? Reset</button>
+  </div>
+
+  <!-- Editor -->
+  <div id="editor-panel">
+    <div id="topbar">
+      <span id="save-status"></span>
+      <button id="logout-btn">Lock</button>
+    </div>
+    <textarea id="editor" spellcheck="true" placeholder="Start typing…"></textarea>
+  </div>
+
+  <script>
+    const HASH_KEY    = 'todo_pw_hash';
+    const CONTENT_KEY = 'todo_content';
+
+    const setupPanel  = document.getElementById('setup-panel');
+    const loginPanel  = document.getElementById('login-panel');
+    const editorPanel = document.getElementById('editor-panel');
+    const editor      = document.getElementById('editor');
+    const saveStatus  = document.getElementById('save-status');
+
+    async function sha256(str) {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function showEditor() {
+      setupPanel.style.display  = 'none';
+      loginPanel.style.display  = 'none';
+      editorPanel.style.display = 'flex';
+      editor.value = localStorage.getItem(CONTENT_KEY) || '';
+      editor.focus();
+    }
+
+    function showSetup() {
+      loginPanel.style.display  = 'none';
+      editorPanel.style.display = 'none';
+      setupPanel.style.display  = 'flex';
+      document.getElementById('setup-pw').focus();
+    }
+
+    function showLogin() {
+      setupPanel.style.display  = 'none';
+      editorPanel.style.display = 'none';
+      loginPanel.style.display  = 'flex';
+      document.getElementById('login-pw').focus();
+    }
+
+    // Init: decide which panel to show
+    localStorage.getItem(HASH_KEY) ? showLogin() : showSetup();
+
+    // ── Setup ──
+    document.getElementById('setup-btn').addEventListener('click', async () => {
+      const pw = document.getElementById('setup-pw').value;
+      const err = document.getElementById('setup-error');
+      if (!pw) { err.textContent = 'Please enter a password.'; return; }
+      localStorage.setItem(HASH_KEY, await sha256(pw));
+      showEditor();
+    });
+
+    document.getElementById('setup-pw').addEventListener('keydown', e => {
+      if (e.key === 'Enter') document.getElementById('setup-btn').click();
+    });
+
+    // ── Login ──
+    document.getElementById('login-btn').addEventListener('click', async () => {
+      const pw = document.getElementById('login-pw').value;
+      const err = document.getElementById('login-error');
+      const stored = localStorage.getItem(HASH_KEY);
+      if (!stored) { showSetup(); return; }
+      if ((await sha256(pw)) === stored) {
+        document.getElementById('login-pw').value = '';
+        err.textContent = '';
+        showEditor();
+      } else {
+        err.textContent = 'Incorrect password.';
+        document.getElementById('login-pw').select();
+      }
+    });
+
+    document.getElementById('login-pw').addEventListener('keydown', e => {
+      if (e.key === 'Enter') document.getElementById('login-btn').click();
+    });
+
+    document.getElementById('reset-btn').addEventListener('click', () => {
+      if (confirm('Reset your password? Your saved notes will be kept.')) {
+        localStorage.removeItem(HASH_KEY);
+        showSetup();
+      }
+    });
+
+    // ── Editor ──
+    let saveTimer = null;
+
+    editor.addEventListener('input', () => {
+      saveStatus.textContent = 'Saving\u2026';
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        localStorage.setItem(CONTENT_KEY, editor.value);
+        saveStatus.textContent = 'Saved';
+      }, 800);
+    });
+
+    document.getElementById('logout-btn').addEventListener('click', () => {
+      // Flush any pending save immediately before locking
+      clearTimeout(saveTimer);
+      if (editor.value !== (localStorage.getItem(CONTENT_KEY) || '')) {
+        localStorage.setItem(CONTENT_KEY, editor.value);
+      }
+      editor.value = '';
+      document.getElementById('login-pw').value = '';
+      document.getElementById('login-error').textContent = '';
+      showLogin();
+    });
+  </script>
+</body>
+</html>
