@@ -5,20 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <link rel="icon" href="data:,">
-  <title>To-Do</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+  <title>Notepad</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
-                   'Helvetica Neue', Arial, sans-serif;
+      font-family: 'Inter', system-ui, sans-serif;
       background: #f9f9f9;
       color: #1a1a1a;
       height: 100vh;
       overflow: hidden;
     }
 
-    /* ── Shared panel styles ── */
+    /* ── Auth panel styles ── */
     .auth-panel {
       display: flex;
       flex-direction: column;
@@ -132,28 +134,86 @@
 
     #logout-btn:hover { color: #555; }
 
+    /* ── Toolbar ── */
+    #toolbar {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding: 4px 16px;
+      background: #fff;
+      border-bottom: 1px solid #ebebeb;
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    #toolbar button {
+      background: none;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      padding: 4px 8px;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 0.8125rem;
+      color: #555;
+      line-height: 1;
+    }
+
+    #toolbar button:hover {
+      background: #f0f0f0;
+    }
+
+    #toolbar button.active {
+      background: #e8e8e8;
+      border-color: #ccc;
+    }
+
+    #toolbar select {
+      border: 1px solid #d8d8d8;
+      border-radius: 4px;
+      padding: 3px 6px;
+      font-family: inherit;
+      font-size: 0.8125rem;
+      color: #555;
+      background: #fff;
+      cursor: pointer;
+      outline: none;
+    }
+
+    #toolbar .separator {
+      width: 1px;
+      height: 18px;
+      background: #e0e0e0;
+      margin: 0 6px;
+    }
+
+    /* ── Editor area ── */
     #editor {
       flex: 1;
       width: 100%;
       border: none;
       outline: none;
-      resize: none;
       padding: 28px 32px;
-      font-size: 0.9375rem;
+      font-size: 1rem;
       font-family: inherit;
       line-height: 1.75;
       background: #fff;
       color: #1a1a1a;
+      overflow-y: auto;
+      word-wrap: break-word;
     }
 
-    #editor::placeholder { color: #ccc; }
+    #editor:empty::before {
+      content: 'Start typing\2026';
+      color: #ccc;
+      pointer-events: none;
+    }
   </style>
 </head>
 <body>
 
   <!-- Setup: first visit, no password set -->
   <div id="setup-panel" class="auth-panel" style="display:none">
-    <h1>To-Do</h1>
+    <h1>Notepad</h1>
     <input type="password" id="setup-pw" placeholder="Choose a password" autocomplete="new-password">
     <p class="error-msg" id="setup-error"></p>
     <button type="submit" id="setup-btn">Set password</button>
@@ -161,7 +221,7 @@
 
   <!-- Login: returning visit -->
   <div id="login-panel" class="auth-panel" style="display:none">
-    <h1>To-Do</h1>
+    <h1>Notepad</h1>
     <input type="password" id="login-pw" placeholder="Password" autocomplete="current-password">
     <p class="error-msg" id="login-error"></p>
     <button type="submit" id="login-btn">Enter</button>
@@ -174,7 +234,25 @@
       <span id="save-status"></span>
       <button id="logout-btn">Lock</button>
     </div>
-    <textarea id="editor" spellcheck="true" placeholder="Start typing…"></textarea>
+    <div id="toolbar">
+      <select id="font-size-select" title="Font size">
+        <option value="1">Small</option>
+        <option value="3" selected>Normal</option>
+        <option value="5">Large</option>
+        <option value="7">Huge</option>
+      </select>
+      <span class="separator"></span>
+      <button id="btn-bold" title="Bold (Ctrl+B)"><b>B</b></button>
+      <button id="btn-italic" title="Italic (Ctrl+I)"><i>I</i></button>
+      <button id="btn-underline" title="Underline (Ctrl+U)"><u>U</u></button>
+      <button id="btn-strike" title="Strikethrough"><s>S</s></button>
+      <span class="separator"></span>
+      <button id="btn-ul" title="Bullet list">&#8226; List</button>
+      <button id="btn-ol" title="Numbered list">1. List</button>
+      <span class="separator"></span>
+      <button id="btn-clear" title="Clear formatting">Clear</button>
+    </div>
+    <div id="editor" contenteditable="true" spellcheck="true"></div>
   </div>
 
   <script>
@@ -196,7 +274,14 @@
       setupPanel.style.display  = 'none';
       loginPanel.style.display  = 'none';
       editorPanel.style.display = 'flex';
-      editor.value = localStorage.getItem(CONTENT_KEY) || '';
+
+      const stored = localStorage.getItem(CONTENT_KEY) || '';
+      // Migration: if stored content has no HTML tags, treat as legacy plain text
+      if (stored && !stored.includes('<')) {
+        editor.innerHTML = stored.replace(/\n/g, '<br>');
+      } else {
+        editor.innerHTML = stored;
+      }
       editor.focus();
     }
 
@@ -257,28 +342,72 @@
       }
     });
 
-    // ── Editor ──
+    // ── Editor auto-save ──
     let saveTimer = null;
+
+    function saveContent() {
+      try {
+        localStorage.setItem(CONTENT_KEY, editor.innerHTML);
+        saveStatus.textContent = 'Saved';
+      } catch (e) {
+        saveStatus.textContent = 'Storage full!';
+      }
+    }
 
     editor.addEventListener('input', () => {
       saveStatus.textContent = 'Saving\u2026';
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => {
-        localStorage.setItem(CONTENT_KEY, editor.value);
-        saveStatus.textContent = 'Saved';
-      }, 800);
+      saveTimer = setTimeout(saveContent, 800);
     });
 
+    // ── Lock ──
     document.getElementById('logout-btn').addEventListener('click', () => {
-      // Flush any pending save immediately before locking
       clearTimeout(saveTimer);
-      if (editor.value !== (localStorage.getItem(CONTENT_KEY) || '')) {
-        localStorage.setItem(CONTENT_KEY, editor.value);
+      const current = editor.innerHTML;
+      if (current !== (localStorage.getItem(CONTENT_KEY) || '')) {
+        saveContent();
       }
-      editor.value = '';
+      editor.innerHTML = '';
       document.getElementById('login-pw').value = '';
       document.getElementById('login-error').textContent = '';
       showLogin();
+    });
+
+    // ── Toolbar ──
+    function execCmd(command, value) {
+      document.execCommand(command, false, value || null);
+      editor.focus();
+    }
+
+    document.getElementById('btn-bold').addEventListener('click', () => execCmd('bold'));
+    document.getElementById('btn-italic').addEventListener('click', () => execCmd('italic'));
+    document.getElementById('btn-underline').addEventListener('click', () => execCmd('underline'));
+    document.getElementById('btn-strike').addEventListener('click', () => execCmd('strikeThrough'));
+    document.getElementById('btn-ul').addEventListener('click', () => execCmd('insertUnorderedList'));
+    document.getElementById('btn-ol').addEventListener('click', () => execCmd('insertOrderedList'));
+    document.getElementById('btn-clear').addEventListener('click', () => execCmd('removeFormat'));
+
+    document.getElementById('font-size-select').addEventListener('change', function() {
+      execCmd('fontSize', this.value);
+    });
+
+    // Active state tracking for toolbar buttons
+    document.addEventListener('selectionchange', () => {
+      if (!editorPanel.contains(document.activeElement)) return;
+      document.getElementById('btn-bold').classList.toggle('active', document.queryCommandState('bold'));
+      document.getElementById('btn-italic').classList.toggle('active', document.queryCommandState('italic'));
+      document.getElementById('btn-underline').classList.toggle('active', document.queryCommandState('underline'));
+      document.getElementById('btn-strike').classList.toggle('active', document.queryCommandState('strikeThrough'));
+    });
+
+    // Strip external formatting on paste
+    editor.addEventListener('paste', (e) => {
+      const html = e.clipboardData.getData('text/html');
+      if (html) {
+        e.preventDefault();
+        const text = e.clipboardData.getData('text/plain');
+        document.execCommand('insertText', false, text);
+      }
     });
   </script>
 </body>
